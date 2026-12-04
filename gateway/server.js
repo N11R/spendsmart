@@ -5,7 +5,10 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 const http = require('http');
+const fs = require('fs');
 const express = require('express');
+const swaggerUi = require('swagger-ui-express');
+const YAML = require('yaml');
 const cors = require('cors');
 
 const app = express();
@@ -19,6 +22,10 @@ const SERVICES = {
 };
 
 app.use(cors());
+
+// API documentation (Swagger UI) at http://localhost:4000/docs
+const openapi = YAML.parse(fs.readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8'));
+app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
 // No express.json() here on purpose: the gateway passes request bodies
 // (JSON or receipt images) straight through to the services.
 

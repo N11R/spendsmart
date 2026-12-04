@@ -5,6 +5,8 @@ const express = require('express');
 const multer = require('multer');
 const groq = require('./groq');
 const { INSTRUCTIONS, cleanResult } = require('./receipt');
+const { getInsights } = require('./insights');
+const mock = require('./mock');
 
 const app = express();
 const PORT = process.env.AI_PORT || 4003;
@@ -23,11 +25,18 @@ const upload = multer({
 });
 
 app.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: 'ai-service', model: groq.MODEL, groqKeyConfigured: groq.hasKey() });
+  res.json({
+    status: 'ok',
+    service: 'ai-service',
+    mode: groq.isMock() ? 'mock' : 'live',
+    model: groq.MODEL,
+    groqKeyConfigured: groq.hasKey(),
+  });
 });
 
 // GET /ai/test: a simple Groq call to check that the key and model work
 app.get('/ai/test', async (req, res) => {
+  if (groq.isMock()) return res.json({ ok: true, mode: 'mock', reply: 'Mock mode: no Groq call was made.' });
   const reply = await groq.chat([
     { role: 'user', content: 'In one short sentence, give a college student one tip for sticking to a monthly budget.' },
   ]);
@@ -39,6 +48,8 @@ app.post('/ai/receipt', upload.single('receipt'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'Upload a receipt image (JPEG, PNG, or WebP) in the "receipt" field.' });
   }
+
+  if (groq.isMock()) return res.json(cleanResult(mock.receipt()));
 
   const imageUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
   const reply = await groq.chat(
@@ -68,6 +79,8 @@ app.post('/ai/parse-text', async (req, res) => {
     return res.status(400).json({ error: 'Keep the text under 300 characters.' });
   }
 
+  if (groq.isMock()) return res.json(cleanResult(mock.parseText(text)));
+
   const today = new Date().toISOString().slice(0, 10);
   const reply = await groq.chat(
     [
@@ -78,6 +91,11 @@ app.post('/ai/parse-text', async (req, res) => {
   );
 
   res.json(cleanResult(groq.parseJson(reply)));
+});
+
+// GET /ai/insights: the agent calls our services through tools and returns structured JSON
+app.get('/ai/insights', async (req, res) => {
+  res.json(await getInsights());
 });
 
 app.use((req, res) => {
@@ -105,6 +123,8 @@ app.use((err, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  const keyNote = groq.hasKey() ? 'Groq key loaded' : 'WARNING: GROQ_API_KEY is not set';
+  const keyNote = groq.isMock()
+    ? 'AI_MODE=mock, Groq is not called'
+    : groq.hasKey() ? 'Groq key loaded' : 'WARNING: GROQ_API_KEY is not set';
   console.log(`AI Agent Service running on http://localhost:${PORT} (model: ${groq.MODEL}, ${keyNote})`);
 });

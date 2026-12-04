@@ -1,10 +1,13 @@
 // Talks to the Groq API. The API key stays here on the server and is
 // never sent to the frontend.
+//
+// AI_MODE=mock skips Groq completely and returns predictable answers, so the
+// app can be developed and demoed without an API key or rate limits.
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env'), quiet: true });
 
 const GROQ_URL = process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
-// A Groq model that can read both text and images
+// A Groq model that can read both text and images, and supports tool calling
 const MODEL = process.env.GROQ_MODEL || 'qwen/qwen3.8-27b';
 
 class GroqError extends Error {
@@ -14,14 +17,18 @@ class GroqError extends Error {
   }
 }
 
+function isMock() {
+  return (process.env.AI_MODE || '').toLowerCase() === 'mock';
+}
+
 function hasKey() {
   return Boolean(process.env.GROQ_API_KEY);
 }
 
-// Sends chat messages to Groq and returns the reply text
-async function chat(messages, { json = false } = {}) {
+// Sends a request to Groq and returns the assistant message ({ content, tool_calls })
+async function complete({ messages, tools, json = false }) {
   if (!hasKey()) {
-    throw new GroqError('GROQ_API_KEY is missing. Add it to the .env file in the project root.', 500);
+    throw new GroqError('GROQ_API_KEY is missing. Add it to .env, or set AI_MODE=mock.', 500);
   }
 
   let response;
@@ -36,6 +43,7 @@ async function chat(messages, { json = false } = {}) {
         model: MODEL,
         messages,
         temperature: 0.2,
+        ...(tools && { tools }),
         ...(json && { response_format: { type: 'json_object' } }),
       }),
       signal: AbortSignal.timeout(30000),
@@ -53,9 +61,18 @@ async function chat(messages, { json = false } = {}) {
   }
 
   const data = await response.json();
-  const text = data.choices?.[0]?.message?.content || '';
+  const message = data.choices?.[0]?.message || {};
   // Some models include their reasoning in <think> tags; keep only the answer
-  return text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  if (typeof message.content === 'string') {
+    message.content = message.content.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  }
+  return message;
+}
+
+// Simple text/JSON chat (no tools): returns the reply text
+async function chat(messages, { json = false } = {}) {
+  const message = await complete({ messages, json });
+  return message.content || '';
 }
 
 // Pulls the JSON object out of a reply, even if extra text surrounds it
@@ -70,4 +87,4 @@ function parseJson(text) {
   }
 }
 
-module.exports = { chat, parseJson, hasKey, GroqError, MODEL };
+module.exports = { chat, complete, parseJson, hasKey, isMock, GroqError, MODEL };

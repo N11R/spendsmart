@@ -81,11 +81,14 @@ Open http://localhost:5173.
 |---|---|---|
 | `MONGODB_URI` | Yes | MongoDB connection string. Each service uses its own database on it |
 | `GROQ_API_KEY` | Yes | Groq API key. Used only by the AI Agent Service, never sent to the frontend |
+| `AI_MODE` | No | `mock` skips Groq and returns predictable answers (no key needed). Defaults to live |
 | `GROQ_MODEL` | No | Groq model that accepts images. Defaults to `qwen/qwen3.8-27b` |
 
 `.env` is ignored by Git and must never be committed.
 
 ## API (through the gateway at http://localhost:4000)
+
+Interactive docs: **http://localhost:4000/docs** (from `gateway/openapi.yaml`).
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -102,6 +105,7 @@ Open http://localhost:5173.
 | GET | `/api/ai/test` | Simple Groq call to check the AI connection |
 | POST | `/api/ai/receipt` | Read a receipt photo (multipart field `receipt`). Returns `{ merchant, amount, date, category }`, with `null` for anything it couldn't read |
 | POST | `/api/ai/parse-text` | Read quick text like `{ "text": "chipotle 13.50" }` into the same fields |
+| GET | `/api/ai/insights` | AI spending insights. The agent calls tools that use the Expense and Budget services, then returns `{ mode, summary, insights[], toolsUsed[] }` |
 
 Invalid input returns `400` with an `errors` list, unknown routes return `404`, and a service that isn't running returns `503` from the gateway.
 

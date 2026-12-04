@@ -1,0 +1,433 @@
+openapi: 3.1.0
+info:
+  title: SpendSmart API Gateway
+  version: 2.0.0
+  summary: The single public API for the SpendSmart budget tracker.
+  description: |
+    The React app calls only this gateway (port 4000). The gateway forwards each
+    request to the service that owns it:
+
+    - `/api/expenses` -> Expense Service (4001)
+    - `/api/budgets` -> Budget Service (4002)
+    - `/api/ai` -> AI Agent Service (4003, Groq)
+
+    Errors from every service use the same shape: `{ "error": "..." }`, or
+    `{ "errors": ["..."] }` for validation problems.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:4000
+    description: Local development
+tags:
+  - name: Health
+    description: Gateway and service status
+  - name: Expenses
+    description: Expense Service (create, read, update, delete expenses)
+  - name: Budgets
+    description: Budget Service (category budgets and warnings)
+  - name: AI
+    description: AI Agent Service (Groq receipt reading, text parsing and insights)
+security: []
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Gateway status and whether each service is up
+      responses:
+        '200':
+          description: Status of the gateway and every service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+                gateway: up
+                services: { expenses: up, budgets: up, ai: up }
+
+  /api/expenses:
+    get:
+      tags: [Expenses]
+      operationId: listExpenses
+      summary: All expenses, newest first
+      responses:
+        '200':
+          description: The expense list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expenses]
+                properties:
+                  expenses:
+                    type: array
+                    items: { $ref: '#/components/schemas/Expense' }
+        '503': { $ref: '#/components/responses/ServiceDown' }
+    post:
+      tags: [Expenses]
+      operationId: createExpense
+      summary: Add an expense and get its category budget status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseInput' }
+            example: { merchant: DoorDash, amount: 24, category: Delivery, date: '2026-12-03' }
+      responses:
+        '201':
+          description: The saved expense and the updated budget status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expense, budgetStatus]
+                properties:
+                  expense: { $ref: '#/components/schemas/Expense' }
+                  budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '503': { $ref: '#/components/responses/ServiceDown' }
+
+  /api/expenses/totals:
+    get:
+      tags: [Expenses]
+      operationId: getExpenseTotals
+      summary: Total spent per category
+      responses:
+        '200':
+          description: Totals keyed by category
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [totals]
+                properties:
+                  totals:
+                    type: object
+                    additionalProperties: { type: number }
+              example: { totals: { Delivery: 132, Groceries: 80.19 } }
+        '503': { $ref: '#/components/responses/ServiceDown' }
+
+  /api/expenses/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [Expenses]
+      operationId: getExpense
+      summary: One expense
+      responses:
+        '200':
+          description: The expense
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expense]
+                properties:
+                  expense: { $ref: '#/components/schemas/Expense' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Expenses]
+      operationId: updateExpense
+      summary: Edit an expense
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseInput' }
+      responses:
+        '200':
+          description: The updated expense
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expense]
+                properties:
+                  expense: { $ref: '#/components/schemas/Expense' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Expenses]
+      operationId: deleteExpense
+      summary: Delete an expense
+      responses:
+        '204':
+          description: Deleted (no body)
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/budgets:
+    get:
+      tags: [Budgets]
+      operationId: listBudgets
+      summary: Every budget with spent, remaining, percent used and warning
+      description: The Budget Service calls the Expense Service for the spending totals (service-to-service call).
+      responses:
+        '200':
+          description: All budget statuses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [budgets]
+                properties:
+                  budgets:
+                    type: array
+                    items: { $ref: '#/components/schemas/BudgetStatus' }
+        '503': { $ref: '#/components/responses/ServiceDown' }
+
+  /api/budgets/{category}:
+    parameters:
+      - name: category
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Category' }
+    get:
+      tags: [Budgets]
+      operationId: getBudget
+      summary: One category's budget status
+      responses:
+        '200':
+          description: The budget status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [budgetStatus]
+                properties:
+                  budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Budgets]
+      operationId: setBudget
+      summary: Set or change a category budget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [budget]
+              properties:
+                budget: { type: number, exclusiveMinimum: 0 }
+            example: { budget: 200 }
+      responses:
+        '200':
+          description: The saved budget status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [budgetStatus]
+                properties:
+                  budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /api/ai/receipt:
+    post:
+      tags: [AI]
+      operationId: scanReceipt
+      summary: Read a receipt photo with the Groq vision model
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [receipt]
+              properties:
+                receipt:
+                  type: string
+                  format: binary
+                  description: JPEG, PNG or WebP, up to 5 MB
+      responses:
+        '200':
+          description: Fields the AI found (null when it could not read one)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptFields' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/AiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/ai/parse-text:
+    post:
+      tags: [AI]
+      operationId: parseExpenseText
+      summary: Turn quick text like "chipotle 13.50" into expense fields
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 300 }
+            example: { text: chipotle 13.50 }
+      responses:
+        '200':
+          description: The expense fields
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptFields' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/AiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/ai/insights:
+    get:
+      tags: [AI]
+      operationId: getInsights
+      summary: AI spending insights using tool calls to the Expense and Budget services
+      description: |
+        The AI agent calls tools (get_spending_by_category, get_budget_status,
+        get_recent_expenses) that call our own services, then returns structured JSON.
+        With AI_MODE=mock the same tools are called and rules build the insights.
+      responses:
+        '200':
+          description: Summary, insights and the tools that were called
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Insights' }
+              example:
+                mode: live
+                summary: You have spent $1,083.44 so far, mostly on rent.
+                insights:
+                  - { type: warning, category: Rent, message: You have used 94% of your Rent budget. }
+                  - { type: tip, category: Delivery, message: Cooking twice a week could save about $40. }
+                toolsUsed:
+                  - { name: get_spending_by_category, args: {} }
+                  - { name: get_budget_status, args: { category: Rent } }
+        '422': { $ref: '#/components/responses/AiError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+components:
+  responses:
+    BadRequest:
+      description: The request is missing something or has an invalid value
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ValidationError:
+      description: One or more fields are invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ValidationErrors' }
+          example: { errors: [Merchant is required., Amount must be a positive number.] }
+    NotFound:
+      description: The record does not exist
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Expense not found. }
+    ServiceDown:
+      description: The service behind the gateway is not running
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: The expense service is not running. }
+    AiError:
+      description: Groq failed, returned invalid JSON, or the key is missing
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Groq's rate limit was reached; try again in a minute
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Category:
+      type: string
+      enum: [Food, Groceries, Delivery, Transit, Rent, Other]
+    ExpenseInput:
+      type: object
+      required: [merchant, amount, category, date]
+      properties:
+        merchant: { type: string, minLength: 1 }
+        amount: { type: number, exclusiveMinimum: 0 }
+        category: { $ref: '#/components/schemas/Category' }
+        date: { type: string, format: date }
+    Expense:
+      allOf:
+        - $ref: '#/components/schemas/ExpenseInput'
+        - type: object
+          required: [id]
+          properties:
+            id: { type: integer }
+            createdAt: { type: string, format: date-time }
+    BudgetStatus:
+      type: object
+      required: [category, budget, spent, remaining, percentUsed]
+      properties:
+        category: { $ref: '#/components/schemas/Category' }
+        budget: { type: number }
+        spent: { type: number }
+        remaining: { type: number }
+        percentUsed: { type: integer }
+        warning: { type: [string, 'null'] }
+    ReceiptFields:
+      type: object
+      required: [merchant, amount, date, category]
+      properties:
+        merchant: { type: [string, 'null'] }
+        amount: { type: [number, 'null'] }
+        date: { type: [string, 'null'], format: date }
+        category:
+          oneOf:
+            - $ref: '#/components/schemas/Category'
+            - type: 'null'
+    Insights:
+      type: object
+      required: [mode, summary, insights, toolsUsed]
+      properties:
+        mode: { type: string, enum: [live, mock] }
+        summary: { type: string }
+        insights:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            required: [type, category, message]
+            properties:
+              type: { type: string, enum: [warning, tip] }
+              category:
+                oneOf:
+                  - $ref: '#/components/schemas/Category'
+                  - type: 'null'
+              message: { type: string }
+        toolsUsed:
+          type: array
+          items:
+            type: object
+            required: [name, args]
+            properties:
+              name: { type: string }
+              args: { type: object }
+    Health:
+      type: object
+      required: [status, gateway, services]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        gateway: { type: string }
+        services:
+          type: object
+          additionalProperties: { type: string, enum: [up, down] }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    ValidationErrors:
+      type: object
+      required: [errors]
+      properties:
+        errors:
+          type: array
+          items: { type: string }

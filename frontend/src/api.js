@@ -68,6 +68,17 @@ export async function getBudgets() {
   return data.budgets
 }
 
+
+// PUT /api/budgets/:category  { budget } -> 200 { budgetStatus } or 400 { errors: [...] }
+export async function setBudget(category, budget) {
+  const { ok, data } = await request(`/budgets/${encodeURIComponent(category)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ budget }),
+  })
+  return { ok, data }
+}
+
 // POST /api/ai/receipt (multipart, field "receipt")
 // -> { merchant, amount, date, category } with null for anything the AI couldn't read
 export async function scanReceipt(file) {

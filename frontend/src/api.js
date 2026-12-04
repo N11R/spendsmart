@@ -45,6 +45,22 @@ export async function addExpense(expense) {
   return { ok, data }
 }
 
+// PUT /api/expenses/:id -> 200 { expense } or 400 { errors: [...] }
+export async function updateExpense(id, expense) {
+  const { ok, data } = await request(`/expenses/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(expense),
+  })
+  return { ok, data }
+}
+
+// DELETE /api/expenses/:id -> 204 with no body
+export async function deleteExpense(id) {
+  const { ok } = await request(`/expenses/${id}`, { method: 'DELETE' })
+  if (!ok) throw new Error('Could not delete this expense.')
+}
+
 // GET /api/budgets -> { budgets: [{ category, budget, spent, remaining, percentUsed, warning }] }
 export async function getBudgets() {
   const { ok, data } = await request('/budgets')

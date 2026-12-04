@@ -474,3 +474,34 @@ input.needs-input {
     grid-template-columns: 1fr;
   }
 }
+
+/* Edit and delete in the expenses table */
+td.actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+td.actions button {
+  padding: 4px 10px;
+  margin-left: 6px;
+  font-size: 13px;
+}
+
+button.danger {
+  background: #a02a1f;
+}
+
+button.danger:hover {
+  background: #7d1f16;
+}
+
+td input,
+td select {
+  width: 100%;
+  padding: 4px 6px;
+  font-size: 13px;
+}
+
+.row-errors td {
+  padding-top: 0;
+}

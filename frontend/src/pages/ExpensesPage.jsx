@@ -22,6 +22,14 @@ function ExpensesPage() {
     setLoadError('')
   }
 
+  function handleUpdated(updated) {
+    setExpenses((current) => current.map((expense) => (expense.id === updated.id ? updated : expense)))
+  }
+
+  function handleDeleted(id) {
+    setExpenses((current) => current.filter((expense) => expense.id !== id))
+  }
+
   return (
     <>
       <h1 className="page-title">Expenses</h1>
@@ -29,7 +37,13 @@ function ExpensesPage() {
         <ExpenseForm onSaved={handleSaved} />
         <BudgetStatus result={lastSaved} />
       </div>
-      <ExpenseList expenses={expenses} error={loadError} title="All Expenses" />
+      <ExpenseList
+        expenses={expenses}
+        error={loadError}
+        title="All Expenses"
+        onUpdated={handleUpdated}
+        onDeleted={handleDeleted}
+      />
     </>
   )
 }

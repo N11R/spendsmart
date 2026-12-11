@@ -350,6 +350,16 @@ ok 19 - 19. With the AI Agent Service stopped, the gateway returns 502 for AI ro
 
 Team Leader rotated each sprint (Sprint 1: Nasra, Sprint 2: Mariam). We met at least weekly and used Discord for daily updates.
 
+### AI Assistance
+
+| | |
+|---|---|
+| **Tools used** | Claude (Anthropic) |
+| **What it helped with** | Clarifying the Phase III requirements and checking our plan against them; brainstorming ideas (for example the currency conversion feature and the AI agent's tools); finding and fixing bugs and debugging errors while we built and tested the services |
+| **Significant AI-suggested code** | Parts of the backend, such as the internal x-api-key check, the Currency Service, the AI output validation and the automated test setup |
+| **How we reviewed it** | We read and understood every change before committing it, ran all services locally, ran `npm test` and `npm run lint:api`, tried each route in Swagger UI, and tested the live Groq agent and mock mode ourselves |
+| **What we did ourselves** | The project idea, features and service design, budget rules and categories, testing with real receipts and data, the React frontend, and the demo |
+
 ### Final Sprint Review (Sprint 3, Dec 5 – Dec 11)
 
 | | |

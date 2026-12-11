@@ -1,17 +1,23 @@
 // AI Agent Service (port 4003)
-// Calls the Groq API. Reads receipt photos and short expense text and
-// turns them into expense fields the user can check before saving.
+// The only service that talks to Groq. Its main task is spending insights:
+// a tool-calling agent that looks up real data through the Expense, Budget
+// and Currency services. It also reads receipt photos and short expense text.
+const path = require('path');
+const fs = require('fs');
 const express = require('express');
 const multer = require('multer');
+const swaggerUi = require('swagger-ui-express');
+const YAML = require('yaml');
 const groq = require('./groq');
 const { INSTRUCTIONS, cleanResult } = require('./receipt');
-const { getInsights } = require('./insights');
+const { getInsights, validateRequest } = require('./insights');
 const mock = require('./mock');
+const { requireApiKey } = require('../shared/auth');
 
 const app = express();
 const PORT = process.env.AI_PORT || 4003;
 
-app.use(express.json());
+app.use(express.json({ limit: '10kb' }));
 
 // Receipt photos are kept in memory (never saved to disk), up to 5 MB
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -33,6 +39,12 @@ app.get('/health', (req, res) => {
     groqKeyConfigured: groq.hasKey(),
   });
 });
+
+const openapi = YAML.parse(fs.readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8'));
+app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+
+// Every route below needs the internal x-api-key header
+app.use(requireApiKey);
 
 // GET /ai/test: a simple Groq call to check that the key and model work
 app.get('/ai/test', async (req, res) => {
@@ -95,7 +107,18 @@ app.post('/ai/parse-text', async (req, res) => {
 
 // GET /ai/insights: the agent calls our services through tools and returns structured JSON
 app.get('/ai/insights', async (req, res) => {
-  res.json(await getInsights());
+  const input = { currency: req.query.currency };
+  const errors = validateRequest(input);
+  if (errors.length) return res.status(400).json({ error: errors.join(' '), errors });
+  res.json(await getInsights(input));
+});
+
+// POST /ai/insights  { "question": "...", "currency": "EUR" }: same, with an optional question
+app.post('/ai/insights', async (req, res) => {
+  const input = { question: req.body?.question, currency: req.body?.currency };
+  const errors = validateRequest(input);
+  if (errors.length) return res.status(400).json({ error: errors.join(' '), errors });
+  res.json(await getInsights(input));
 });
 
 app.use((req, res) => {
@@ -114,9 +137,12 @@ app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Request body must be valid JSON.' });
   }
+  if (err.type === 'entity.too.large') {
+    return res.status(400).json({ error: 'Request body is too large.' });
+  }
   if (err instanceof groq.GroqError) {
-    // 502 would make the frontend think the service is down, so send 422 instead
-    return res.status(err.status === 429 ? 429 : 422).json({ error: err.message });
+    // 429 when Groq is rate-limited, 503 for any other AI problem
+    return res.status(err.status === 429 ? 429 : 503).json({ error: err.message });
   }
   console.error(err);
   res.status(500).json({ error: 'Something went wrong in the AI Agent Service.' });

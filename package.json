@@ -3,14 +3,17 @@
   "private": true,
   "description": "SpendSmart: AI budget tracker for college students (TCSS 460, Team 11)",
   "scripts": {
-    "install-all": "npm install && npm install --prefix gateway && npm install --prefix services/expense-service && npm install --prefix services/budget-service && npm install --prefix services/ai-service && npm install --prefix frontend",
+    "install-all": "npm install && npm install --prefix gateway && npm install --prefix services/expense-service && npm install --prefix services/budget-service && npm install --prefix services/ai-service && npm install --prefix services/currency-service && npm install --prefix frontend",
     "start": "concurrently -k -n api,web -c green,cyan \"npm run start:api\" \"npm run start:web\"",
-    "start:api": "concurrently -k -n gateway,expenses,budgets,ai -c green,yellow,magenta,blue \"npm start --prefix gateway\" \"npm start --prefix services/expense-service\" \"npm start --prefix services/budget-service\" \"npm start --prefix services/ai-service\"",
+    "start:api": "concurrently -n gateway,expenses,budgets,ai,currency -c green,yellow,magenta,blue,cyan \"npm start --prefix gateway\" \"npm start --prefix services/expense-service\" \"npm start --prefix services/budget-service\" \"npm start --prefix services/ai-service\" \"npm start --prefix services/currency-service\"",
     "start:web": "npm run dev --prefix frontend",
     "seed": "npm run seed --prefix services/expense-service && npm run seed --prefix services/budget-service",
+    "lint:api": "cross-env REDOCLY_TELEMETRY=off redocly lint",
+    "test": "node --test tests/api.test.js",
     "test-groq": "npm run test-groq --prefix services/ai-service"
   },
   "devDependencies": {
+    "@redocly/cli": "^2.90.0",
     "concurrently": "^10.0.7",
     "cross-env": "^10.1.0"
   }

@@ -1,0 +1,15 @@
+{
+  "name": "spendsmart-currency-service",
+  "version": "1.0.0",
+  "description": "Currency Service: wraps the Frankfurter exchange-rate API (our external, non-AI API)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "swagger-ui-express": "^5.0.1",
+    "yaml": "^2.8.1"
+  }
+}

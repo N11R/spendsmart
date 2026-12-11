@@ -1,0 +1,281 @@
+openapi: 3.1.0
+info:
+  title: SpendSmart Expense Service
+  version: 3.0.0
+  summary: Internal API of the Expense Service (port 4001).
+  description: |
+    Owns the expenses data (MongoDB database `spendsmart_expenses`). Full CRUD,
+    plus spending totals per category.
+
+    Service-to-service calls:
+    - After saving an expense it asks the **Budget Service** for that category's budget status.
+    - An expense paid in another currency is converted to USD by the **Currency Service**
+      (which calls the Frankfurter API). The original amount, currency and rate are kept.
+
+    Every route except `GET /health` and `/docs` needs the internal `x-api-key` header.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:4001
+    description: Local development
+tags:
+  - name: Health
+    description: Service status (no key needed)
+  - name: Expenses
+    description: Create, read, update and delete expenses
+security:
+  - InternalApiKey: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: expenseHealth
+      summary: Service status
+      security: []
+      responses:
+        '200':
+          description: The service is running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceHealth' }
+              example: { status: ok, service: expense-service }
+
+  /expenses:
+    get:
+      tags: [Expenses]
+      operationId: listExpenses
+      summary: Expenses, newest first
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Category' }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500 }
+      responses:
+        '200':
+          description: The expense list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Expenses]
+      operationId: createExpense
+      summary: Add an expense and get its category budget status
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseInput' }
+            examples:
+              usd:
+                summary: Paid in US dollars
+                value: { merchant: DoorDash, amount: 24, category: Delivery, date: '2026-12-09' }
+              euros:
+                summary: Paid in euros (converted to USD by the Currency Service)
+                value: { merchant: Cafe Paris, amount: 8.5, category: Food, date: '2026-12-09', currency: EUR }
+      responses:
+        '201':
+          description: The saved expense (amount in USD) and the updated budget status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseCreated' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ConversionUnavailable' }
+
+  /expenses/totals:
+    get:
+      tags: [Expenses]
+      operationId: getExpenseTotals
+      summary: Total spent per category (USD)
+      responses:
+        '200':
+          description: Totals keyed by category
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Totals' }
+              example: { totals: { Delivery: 162.4, Groceries: 120.19, Rent: 850 } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /expenses/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [Expenses]
+      operationId: getExpense
+      summary: One expense
+      responses:
+        '200':
+          description: The expense
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Expenses]
+      operationId: updateExpense
+      summary: Edit an expense
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExpenseInput' }
+            example: { merchant: DoorDash, amount: 21.5, category: Delivery, date: '2026-12-09' }
+      responses:
+        '200':
+          description: The updated expense
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExpenseResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ConversionUnavailable' }
+    delete:
+      tags: [Expenses]
+      operationId: deleteExpense
+      summary: Delete an expense
+      responses:
+        '204':
+          description: Deleted (no body)
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    InternalApiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: Internal key shared by the gateway and the services (SERVICE_API_KEY in .env). Never sent to the browser.
+  responses:
+    ValidationError:
+      description: One or more inputs are invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: Merchant is required. Amount must be a positive number.
+            errors: [Merchant is required., Amount must be a positive number.]
+    Unauthorized:
+      description: The x-api-key header is missing or wrong
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Missing or invalid x-api-key header. }
+    NotFound:
+      description: The expense does not exist
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Expense 999 was not found. }
+    ConversionUnavailable:
+      description: The expense is in another currency and the Currency Service (or the Frankfurter API) is unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Could not convert EUR to USD because the Currency Service is not running. Enter the amount in USD or try again later. }
+  schemas:
+    Category:
+      type: string
+      enum: [Food, Groceries, Delivery, Transit, Rent, Other]
+    ExpenseInput:
+      type: object
+      required: [merchant, amount, category, date]
+      properties:
+        merchant: { type: string, minLength: 1, maxLength: 100 }
+        amount: { type: number, exclusiveMinimum: 0, maximum: 1000000, description: Amount in `currency` }
+        category: { $ref: '#/components/schemas/Category' }
+        date: { type: string, format: date }
+        currency:
+          type: string
+          pattern: '^[A-Za-z]{3}$'
+          default: USD
+          description: Currency the expense was paid in. Anything other than USD is converted to USD.
+    Expense:
+      type: object
+      required: [id, merchant, amount, category, date]
+      properties:
+        id: { type: integer }
+        merchant: { type: string }
+        amount: { type: number, description: Amount in USD }
+        category: { $ref: '#/components/schemas/Category' }
+        date: { type: string, format: date }
+        currency: { type: string, const: USD }
+        originalAmount: { type: number, description: Only for converted expenses }
+        originalCurrency: { type: string, description: Only for converted expenses }
+        exchangeRate: { type: number, description: Only for converted expenses }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      example:
+        id: 25
+        merchant: Cafe Paris
+        amount: 9.23
+        category: Food
+        date: '2026-12-09'
+        currency: USD
+        originalAmount: 8.5
+        originalCurrency: EUR
+        exchangeRate: 1.0855
+        createdAt: '2026-12-09T18:00:00.000Z'
+    ExpenseList:
+      type: object
+      required: [expenses]
+      properties:
+        expenses:
+          type: array
+          items: { $ref: '#/components/schemas/Expense' }
+    ExpenseResult:
+      type: object
+      required: [expense]
+      properties:
+        expense: { $ref: '#/components/schemas/Expense' }
+    BudgetStatus:
+      type: object
+      required: [category, budget, spent, remaining, percentUsed]
+      properties:
+        category: { $ref: '#/components/schemas/Category' }
+        budget: { type: number }
+        spent: { type: number }
+        remaining: { type: number }
+        percentUsed: { type: integer }
+        warning: { type: [string, 'null'] }
+    ExpenseCreated:
+      type: object
+      required: [expense, budgetStatus]
+      properties:
+        expense: { $ref: '#/components/schemas/Expense' }
+        budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+    Totals:
+      type: object
+      required: [totals]
+      properties:
+        totals:
+          type: object
+          additionalProperties: { type: number }
+    ServiceHealth:
+      type: object
+      required: [status, service]
+      properties:
+        status: { type: string, const: ok }
+        service: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        errors:
+          type: array
+          items: { type: string }

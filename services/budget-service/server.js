@@ -1,24 +1,41 @@
 // Budget Service (port 4002)
 // Owns the budgets data. Works out how much of each budget is used by
 // asking the Expense Service for spending totals.
+const path = require('path');
+const fs = require('fs');
 const express = require('express');
+const swaggerUi = require('swagger-ui-express');
+const YAML = require('yaml');
 const db = require('./db');
 const { CATEGORIES } = require('../shared/categories');
+const { requireApiKey, internalHeaders } = require('../shared/auth');
 
 const app = express();
 const PORT = process.env.BUDGET_PORT || 4002;
 const EXPENSE_SERVICE_URL = process.env.EXPENSE_SERVICE_URL || 'http://localhost:4001';
 const WARNING_PERCENT = 80;
 
-app.use(express.json());
+app.use(express.json({ limit: '10kb' }));
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'budget-service' });
 });
 
+const openapi = YAML.parse(fs.readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8'));
+app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapi));
+
+// Every route below needs the internal x-api-key header
+app.use(requireApiKey);
+
+function badRequest(res, errors) {
+  return res.status(400).json({ error: errors.join(' '), errors });
+}
+
 // Total spent per category, from the Expense Service
 async function getSpendingTotals() {
-  const response = await fetch(`${EXPENSE_SERVICE_URL}/expenses/totals`, { signal: AbortSignal.timeout(3000) });
+  const response = await fetch(`${EXPENSE_SERVICE_URL}/expenses/totals`, {
+    headers: internalHeaders(),
+    signal: AbortSignal.timeout(3000) });
   if (!response.ok) throw new Error('Expense Service returned an error.');
   return (await response.json()).totals;
 }
@@ -57,10 +74,10 @@ app.get('/budgets', async (req, res) => {
 // GET /budgets/:category: one budget's status
 app.get('/budgets/:category', async (req, res) => {
   const { category } = req.params;
-  if (!CATEGORIES.includes(category)) return res.status(400).json({ error: `Category must be one of: ${CATEGORIES.join(', ')}.` });
+  if (!CATEGORIES.includes(category)) return badRequest(res, [`Category must be one of: ${CATEGORIES.join(', ')}.`]);
 
   const saved = await db.budgets().findOne({ category });
-  if (!saved) return res.status(404).json({ error: `No budget set for ${category}.` });
+  if (!saved) return res.status(404).json({ error: `No budget is set for ${category}.` });
 
   let totals;
   try {
@@ -78,7 +95,7 @@ app.put('/budgets/:category', async (req, res) => {
   const errors = [];
   if (!CATEGORIES.includes(category)) errors.push(`Category must be one of: ${CATEGORIES.join(', ')}.`);
   if (req.body?.budget === '' || !Number.isFinite(amount) || amount <= 0) errors.push('Budget must be a positive number.');
-  if (errors.length > 0) return res.status(400).json({ errors });
+  if (errors.length > 0) return badRequest(res, errors);
 
   const budget = Math.round(amount * 100) / 100;
   await db.budgets().updateOne({ category }, { $set: { category, budget } }, { upsert: true });
@@ -92,6 +109,15 @@ app.put('/budgets/:category', async (req, res) => {
   res.json({ budgetStatus: buildStatus(category, budget, totals[category] || 0) });
 });
 
+// DELETE /budgets/:category: remove a category budget
+app.delete('/budgets/:category', async (req, res) => {
+  const { category } = req.params;
+  if (!CATEGORIES.includes(category)) return badRequest(res, [`Category must be one of: ${CATEGORIES.join(', ')}.`]);
+  const result = await db.budgets().deleteOne({ category });
+  if (result.deletedCount === 0) return res.status(404).json({ error: `No budget is set for ${category}.` });
+  res.status(204).end();
+});
+
 app.use((req, res) => {
   res.status(404).json({ error: 'Route not found.' });
 });
@@ -99,6 +125,9 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Request body must be valid JSON.' });
+  }
+  if (err.type === 'entity.too.large') {
+    return res.status(400).json({ error: 'Request body is too large.' });
   }
   console.error(err);
   res.status(500).json({ error: 'Something went wrong in the Budget Service.' });

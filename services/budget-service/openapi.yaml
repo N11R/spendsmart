@@ -1,0 +1,181 @@
+openapi: 3.1.0
+info:
+  title: SpendSmart Budget Service
+  version: 3.0.0
+  summary: Internal API of the Budget Service (port 4002).
+  description: |
+    Owns the budgets data (MongoDB database `spendsmart_budgets`): one monthly
+    budget per category. To work out how much of each budget is used, it calls
+    the **Expense Service** (`GET /expenses/totals`), never the expenses database.
+    A warning is added at 80% used and when a budget is exceeded.
+
+    Every route except `GET /health` and `/docs` needs the internal `x-api-key` header.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:4002
+    description: Local development
+tags:
+  - name: Health
+    description: Service status (no key needed)
+  - name: Budgets
+    description: Category budgets and warnings
+security:
+  - InternalApiKey: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: budgetHealth
+      summary: Service status
+      security: []
+      responses:
+        '200':
+          description: The service is running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceHealth' }
+              example: { status: ok, service: budget-service }
+
+  /budgets:
+    get:
+      tags: [Budgets]
+      operationId: listBudgets
+      summary: Every budget with spent, remaining, percent used and warning
+      responses:
+        '200':
+          description: All budget statuses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [budgets]
+                properties:
+                  budgets:
+                    type: array
+                    items: { $ref: '#/components/schemas/BudgetStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ExpenseServiceDown' }
+
+  /budgets/{category}:
+    parameters:
+      - name: category
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/Category' }
+    get:
+      tags: [Budgets]
+      operationId: getBudget
+      summary: One category's budget status
+      responses:
+        '200':
+          description: The budget status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetStatusResult' }
+              example:
+                budgetStatus: { category: Delivery, budget: 150, spent: 132, remaining: 18, percentUsed: 88, warning: You have used 88% of your Delivery budget. }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ExpenseServiceDown' }
+    put:
+      tags: [Budgets]
+      operationId: setBudget
+      summary: Set or change a category budget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BudgetInput' }
+            example: { budget: 200 }
+      responses:
+        '200':
+          description: The saved budget status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetStatusResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [Budgets]
+      operationId: deleteBudget
+      summary: Remove a category budget
+      responses:
+        '204':
+          description: Deleted (no body)
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    InternalApiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: Internal key shared by the gateway and the services (SERVICE_API_KEY in .env). Never sent to the browser.
+  responses:
+    ValidationError:
+      description: One or more inputs are invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Budget must be a positive number., errors: [Budget must be a positive number.] }
+    Unauthorized:
+      description: The x-api-key header is missing or wrong
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Missing or invalid x-api-key header. }
+    NotFound:
+      description: No budget is set for this category
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: No budget is set for Other. }
+    ExpenseServiceDown:
+      description: The Expense Service could not be reached for spending totals
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Could not get spending totals from the Expense Service. }
+  schemas:
+    Category:
+      type: string
+      enum: [Food, Groceries, Delivery, Transit, Rent, Other]
+    BudgetInput:
+      type: object
+      required: [budget]
+      properties:
+        budget: { type: number, exclusiveMinimum: 0, description: Monthly budget in USD }
+    BudgetStatus:
+      type: object
+      required: [category, budget, spent, remaining, percentUsed, warning]
+      properties:
+        category: { $ref: '#/components/schemas/Category' }
+        budget: { type: number }
+        spent: { type: number }
+        remaining: { type: number }
+        percentUsed: { type: integer }
+        warning: { type: [string, 'null'] }
+    BudgetStatusResult:
+      type: object
+      required: [budgetStatus]
+      properties:
+        budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+    ServiceHealth:
+      type: object
+      required: [status, service]
+      properties:
+        status: { type: string, const: ok }
+        service: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        errors:
+          type: array
+          items: { type: string }

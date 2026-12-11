@@ -1,0 +1,30 @@
+sequenceDiagram
+  autonumber
+  actor User
+  participant React as React (5173)
+  participant GW as API Gateway (4000)
+  participant AI as AI Agent Service (4003)
+  participant Groq as Groq API
+  participant ES as Expense Service (4001)
+  participant BS as Budget Service (4002)
+  User->>React: Open AI Insights
+  React->>GW: GET /api/ai/insights
+  GW->>AI: GET /ai/insights (x-api-key)
+  AI->>Groq: messages + 4 tool definitions
+  Groq-->>AI: tool_calls: get_spending_by_category, get_budget_status("Delivery")
+  AI->>ES: GET /expenses/totals (x-api-key)
+  ES-->>AI: { totals }
+  AI->>BS: GET /budgets/Delivery (x-api-key)
+  BS->>ES: GET /expenses/totals (x-api-key)
+  ES-->>BS: { totals }
+  BS-->>AI: { budgetStatus: 131% used }
+  AI->>Groq: tool results
+  Groq-->>AI: tool_call: get_recent_expenses(category "Delivery")
+  AI->>ES: GET /expenses?category=Delivery&limit=5 (x-api-key)
+  ES-->>AI: { expenses with ids }
+  AI->>Groq: tool results
+  Groq-->>AI: final JSON { summary, insights }
+  Note over AI: Validate against InsightsResponse schema (openapi.yaml)<br/>drop expense ids no tool returned · add toolsUsed, aiGenerated<br/>max 5 steps · 60 s limit
+  AI-->>GW: 200 JSON
+  GW-->>React: 200 JSON (unchanged)
+  React-->>User: Insight cards + "How this answer was produced"

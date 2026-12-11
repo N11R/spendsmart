@@ -1,0 +1,203 @@
+openapi: 3.1.0
+info:
+  title: SpendSmart Currency Service
+  version: 1.0.0
+  summary: Internal API of the Currency Service (port 4004).
+  description: |
+    Our integration service. It wraps the external **Frankfurter API**
+    (https://frankfurter.dev), which publishes the European Central Bank's
+    daily reference exchange rates. Frankfurter needs no API key. Responses
+    are cached (rates for 1 hour, the currency list for 24 hours).
+
+    Used by the Expense Service (expenses paid in another currency are saved
+    in USD) and by the AI Agent Service (`convert_currency` tool).
+
+    Every route except `GET /health` and `/docs` needs the internal `x-api-key` header.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:4004
+    description: Local development
+tags:
+  - name: Health
+    description: Service status (no key needed)
+  - name: Currency
+    description: Exchange rates and conversion (Frankfurter API)
+security:
+  - InternalApiKey: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: currencyHealth
+      summary: Service status
+      security: []
+      responses:
+        '200':
+          description: The service is running
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceHealth' }
+              example: { status: ok, service: currency-service }
+
+  /currency/currencies:
+    get:
+      tags: [Currency]
+      operationId: listCurrencies
+      summary: Every supported currency code and its name
+      responses:
+        '200':
+          description: Currency codes and names
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [currencies, source]
+                properties:
+                  currencies:
+                    type: object
+                    additionalProperties: { type: string }
+                  source: { type: string }
+              example:
+                currencies: { EUR: Euro, MXN: Mexican Peso, USD: United States Dollar }
+                source: Frankfurter API (European Central Bank reference rates)
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/ExternalBusy' }
+        '503': { $ref: '#/components/responses/ExternalDown' }
+
+  /currency/rates:
+    get:
+      tags: [Currency]
+      operationId: getRates
+      summary: Today's rates from one currency to all others
+      parameters:
+        - name: base
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[A-Za-z]{3}$', default: USD }
+          example: USD
+      responses:
+        '200':
+          description: The rates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rates' }
+              example:
+                base: USD
+                date: '2026-12-10'
+                rates: { EUR: 0.92123, MXN: 19.8204 }
+                source: Frankfurter API (European Central Bank reference rates)
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/ExternalBusy' }
+        '503': { $ref: '#/components/responses/ExternalDown' }
+
+  /currency/convert:
+    get:
+      tags: [Currency]
+      operationId: convertCurrency
+      summary: Convert an amount from one currency to another
+      parameters:
+        - name: amount
+          in: query
+          required: true
+          schema: { type: number, exclusiveMinimum: 0, maximum: 1000000000 }
+          example: 20
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z]{3}$' }
+          example: EUR
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[A-Za-z]{3}$', default: USD }
+          example: USD
+      responses:
+        '200':
+          description: The converted amount
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversion' }
+              example:
+                amount: 20
+                from: EUR
+                to: USD
+                rate: 1.0855
+                result: 21.71
+                date: '2026-12-10'
+                source: Frankfurter API (European Central Bank reference rates)
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/ExternalBusy' }
+        '503': { $ref: '#/components/responses/ExternalDown' }
+
+components:
+  securitySchemes:
+    InternalApiKey:
+      type: apiKey
+      in: header
+      name: x-api-key
+      description: Internal key shared by the gateway and the services (SERVICE_API_KEY in .env). Never sent to the browser.
+  responses:
+    ValidationError:
+      description: A query parameter is missing or invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: XYZ is not a supported currency. See GET /currency/currencies., errors: [XYZ is not a supported currency. See GET /currency/currencies.] }
+    Unauthorized:
+      description: The x-api-key header is missing or wrong
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Missing or invalid x-api-key header. }
+    ExternalBusy:
+      description: The Frankfurter API is rate-limiting us
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: The exchange-rate API is busy. Wait a minute and try again. }
+    ExternalDown:
+      description: The Frankfurter API could not be reached or returned an error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: The exchange-rate API could not be reached. Try again later. }
+  schemas:
+    ServiceHealth:
+      type: object
+      required: [status, service]
+      properties:
+        status: { type: string, const: ok }
+        service: { type: string }
+    Rates:
+      type: object
+      required: [base, date, rates, source]
+      properties:
+        base: { type: string }
+        date: { type: string, format: date }
+        rates:
+          type: object
+          additionalProperties: { type: number }
+        source: { type: string }
+    Conversion:
+      type: object
+      required: [amount, from, to, rate, result, date, source]
+      properties:
+        amount: { type: number }
+        from: { type: string }
+        to: { type: string }
+        rate: { type: number }
+        result: { type: number, description: Rounded to 2 decimals }
+        date: { type: string, format: date, description: Date of the exchange rate }
+        source: { type: string }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        errors:
+          type: array
+          items: { type: string }

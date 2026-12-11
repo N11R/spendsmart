@@ -9,9 +9,12 @@ require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env'), quiet
 const GROQ_URL = process.env.GROQ_API_URL || 'https://api.groq.com/openai/v1/chat/completions';
 // A Groq model that can read both text and images, and supports tool calling
 const MODEL = process.env.GROQ_MODEL || 'qwen/qwen3.8-27b';
+// Used when GROQ_MODEL is removed or unavailable (preview models can disappear)
+const FALLBACK_MODEL = process.env.GROQ_FALLBACK_MODEL || 'openai/gpt-oss-20b';
 
+// status 429: Groq rate limit; 503: any other AI problem
 class GroqError extends Error {
-  constructor(message, status = 502) {
+  constructor(message, status = 503) {
     super(message);
     this.status = status;
   }
@@ -25,22 +28,16 @@ function hasKey() {
   return Boolean(process.env.GROQ_API_KEY);
 }
 
-// Sends a request to Groq and returns the assistant message ({ content, tool_calls })
-async function complete({ messages, tools, json = false }) {
-  if (!hasKey()) {
-    throw new GroqError('GROQ_API_KEY is missing. Add it to .env, or set AI_MODE=mock.', 500);
-  }
-
-  let response;
+async function send(model, { messages, tools, json }) {
   try {
-    response = await fetch(GROQ_URL, {
+    return await fetch(GROQ_URL, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: MODEL,
+        model,
         messages,
         temperature: 0.2,
         ...(tools && { tools }),
@@ -49,15 +46,36 @@ async function complete({ messages, tools, json = false }) {
       signal: AbortSignal.timeout(30000),
     });
   } catch {
-    throw new GroqError('Could not reach the Groq API.');
+    throw new GroqError('Could not reach the Groq API. Please try again later.');
+  }
+}
+
+// Sends a request to Groq and returns the assistant message ({ content, tool_calls })
+async function complete({ messages, tools, json = false }) {
+  if (!hasKey()) {
+    throw new GroqError('The AI is not set up: GROQ_API_KEY is missing. Add it to .env, or set AI_MODE=mock.');
+  }
+
+  let response = await send(MODEL, { messages, tools, json });
+
+  // The main model was removed or renamed: try the fallback model once
+  if ((response.status === 404 || response.status === 400) && FALLBACK_MODEL && FALLBACK_MODEL !== MODEL) {
+    const detail = await response.text();
+    if (/model/i.test(detail)) {
+      console.error(`Groq model ${MODEL} is unavailable, retrying with ${FALLBACK_MODEL}`);
+      response = await send(FALLBACK_MODEL, { messages, tools, json });
+    } else {
+      console.error(`Groq error ${response.status}: ${detail.slice(0, 300)}`);
+      throw new GroqError('The assistant is temporarily unavailable. Please try again later.');
+    }
   }
 
   if (!response.ok) {
     const detail = await response.text();
     console.error(`Groq error ${response.status}: ${detail.slice(0, 300)}`);
-    if (response.status === 401) throw new GroqError('The Groq API key was rejected. Check GROQ_API_KEY in .env.');
-    if (response.status === 429) throw new GroqError('Groq rate limit reached. Wait a minute and try again.', 429);
-    throw new GroqError(`Groq returned an error (${response.status}).`);
+    if (response.status === 429) throw new GroqError('The AI is busy (Groq rate limit reached). Wait a minute and try again.', 429);
+    if (response.status === 401) throw new GroqError('The AI is not set up correctly (the Groq API key was rejected).');
+    throw new GroqError('The assistant is temporarily unavailable. Please try again later.');
   }
 
   const data = await response.json();
@@ -87,4 +105,4 @@ function parseJson(text) {
   }
 }
 
-module.exports = { chat, complete, parseJson, hasKey, isMock, GroqError, MODEL };
+module.exports = { chat, complete, parseJson, hasKey, isMock, GroqError, MODEL, FALLBACK_MODEL };

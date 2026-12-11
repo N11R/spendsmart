@@ -1,0 +1,18 @@
+# Lint rules for every OpenAPI file in the project. Run: npm run lint:api
+extends:
+  - recommended
+apis:
+  gateway:
+    root: gateway/openapi.yaml
+  expense-service:
+    root: services/expense-service/openapi.yaml
+  budget-service:
+    root: services/budget-service/openapi.yaml
+  ai-service:
+    root: services/ai-service/openapi.yaml
+  currency-service:
+    root: services/currency-service/openapi.yaml
+rules:
+  no-server-example.com: off
+  # Health checks take no input, so they have no 4XX responses
+  operation-4xx-response: off

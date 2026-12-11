@@ -1,0 +1,21 @@
+flowchart LR
+  U([Student in browser]) --> R["React app<br/>Vite · port 5173"]
+  R -- "HTTP/JSON<br/>/api/..." --> G["API Gateway<br/>port 4000<br/>Swagger UI /docs · /api/health"]
+  G -- "x-api-key" --> E["Expense Service<br/>port 4001"]
+  G -- "x-api-key" --> B["Budget Service<br/>port 4002"]
+  G -- "x-api-key" --> A["AI Agent Service<br/>port 4003"]
+  G -- "x-api-key" --> C["Currency Service<br/>port 4004"]
+  E --- EDB[("MongoDB<br/>spendsmart_expenses")]
+  B --- BDB[("MongoDB<br/>spendsmart_budgets")]
+  B -. "GET /expenses/totals" .-> E
+  E -. "GET /budgets/:category" .-> B
+  E -. "GET /currency/convert" .-> C
+  A -. "tools" .-> E
+  A -. "tools" .-> B
+  A -. "tool" .-> C
+  A == "HTTPS" ==> GROQ{{"Groq API<br/>qwen/qwen3.8-27b"}}
+  C == "HTTPS" ==> FX{{"Frankfurter API<br/>ECB exchange rates"}}
+  classDef ext fill:#fff4e0,stroke:#c77700;
+  classDef db fill:#e8f1ff,stroke:#2b6cb0;
+  class GROQ,FX ext;
+  class EDB,BDB db;

@@ -4,8 +4,7 @@
   "description": "API Gateway: the single entry point the frontend talks to",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "lint:api": "npx @redocly/cli lint openapi.yaml"
+    "start": "node server.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

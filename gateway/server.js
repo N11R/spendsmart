@@ -10,6 +10,7 @@ const express = require('express');
 const swaggerUi = require('swagger-ui-express');
 const YAML = require('yaml');
 const cors = require('cors');
+const { serviceKey, usingDevKey } = require('../services/shared/auth');
 
 const app = express();
 const PORT = process.env.GATEWAY_PORT || process.env.PORT || 4000;
@@ -19,6 +20,7 @@ const SERVICES = {
   expenses: process.env.EXPENSE_SERVICE_URL || 'http://localhost:4001',
   budgets: process.env.BUDGET_SERVICE_URL || 'http://localhost:4002',
   ai: process.env.AI_SERVICE_URL || 'http://localhost:4003',
+  currency: process.env.CURRENCY_SERVICE_URL || 'http://localhost:4004',
 };
 
 app.use(cors());
@@ -38,7 +40,13 @@ app.use((req, res, next) => {
   next();
 });
 
-// GET /api/health: checks the gateway and every service behind it
+// GET /health: the gateway process itself is running (no service checks)
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', service: 'gateway' });
+});
+
+// GET /api/health: checks the gateway and every service behind it.
+// 200 when everything is up, 503 when any service is down.
 app.get('/api/health', async (req, res) => {
   const services = {};
   await Promise.all(
@@ -52,26 +60,35 @@ app.get('/api/health', async (req, res) => {
     })
   );
   const allUp = Object.values(services).every((s) => s === 'up');
-  res.json({ status: allUp ? 'ok' : 'degraded', gateway: 'up', services });
+  const ordered = Object.fromEntries(Object.keys(SERVICES).map((name) => [name, services[name]]));
+  res.status(allUp ? 200 : 503).json({ status: allUp ? 'ok' : 'degraded', gateway: 'up', services: ordered });
 });
 
-// Forwards the request to a service and streams the answer back
+// Headers that describe one hop only and must not be copied to the next one
+const HOP_BY_HOP = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'];
+
+// Forwards the request to a service and streams the answer back unchanged
+// (same status code and body, including 204 with an empty body).
 function forwardTo(serviceUrl, serviceName) {
   return (req, res) => {
     const target = new URL(req.originalUrl.replace(/^\/api/, ''), serviceUrl);
 
-    const proxyReq = http.request(
-      target,
-      { method: req.method, headers: { ...req.headers, host: target.host } },
-      (proxyRes) => {
-        res.writeHead(proxyRes.statusCode, proxyRes.headers);
-        proxyRes.pipe(res);
-      }
-    );
+    const headers = { ...req.headers, host: target.host };
+    for (const name of HOP_BY_HOP) delete headers[name];
+    // Only the gateway knows the internal key; whatever the browser sent is replaced
+    headers['x-api-key'] = serviceKey();
 
+    const proxyReq = http.request(target, { method: req.method, headers }, (proxyRes) => {
+      res.writeHead(proxyRes.statusCode, proxyRes.headers);
+      proxyRes.pipe(res);
+    });
+
+    proxyReq.setTimeout(60000, () => proxyReq.destroy(new Error('timeout')));
     proxyReq.on('error', () => {
       if (!res.headersSent) {
-        res.status(503).json({ error: `The ${serviceName} service is not running.` });
+        res.status(502).json({ error: `The API Gateway could not reach the ${serviceName} service.` });
+      } else {
+        res.end();
       }
     });
 
@@ -81,13 +98,15 @@ function forwardTo(serviceUrl, serviceName) {
 
 app.use('/api/expenses', forwardTo(SERVICES.expenses, 'expense'));
 app.use('/api/budgets', forwardTo(SERVICES.budgets, 'budget'));
-app.use('/api/ai', forwardTo(SERVICES.ai, 'AI agent'));
+app.use('/api/ai', forwardTo(SERVICES.ai, 'ai'));
+app.use('/api/currency', forwardTo(SERVICES.currency, 'currency'));
 
-// Anything else under /api doesn't exist
+// Anything else doesn't exist
 app.use((req, res) => {
   res.status(404).json({ error: 'Route not found.' });
 });
 
 app.listen(PORT, () => {
-  console.log(`API Gateway running on http://localhost:${PORT}`);
+  console.log(`API Gateway running on http://localhost:${PORT} (docs: http://localhost:${PORT}/docs)`);
+  if (usingDevKey()) console.log('Note: SERVICE_API_KEY is not set in .env, so the built-in local development key is used.');
 });

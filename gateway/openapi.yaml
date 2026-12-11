@@ -1,18 +1,32 @@
 openapi: 3.1.0
 info:
   title: SpendSmart API Gateway
-  version: 2.0.0
+  version: 3.0.0
   summary: The single public API for the SpendSmart budget tracker.
   description: |
     The React app calls only this gateway (port 4000). The gateway forwards each
-    request to the service that owns it:
+    request to the service that owns it and adds the internal `x-api-key` header,
+    so the key never reaches the browser:
 
-    - `/api/expenses` -> Expense Service (4001)
-    - `/api/budgets` -> Budget Service (4002)
-    - `/api/ai` -> AI Agent Service (4003, Groq)
+    | Public prefix | Service | Port |
+    |---|---|---|
+    | `/api/expenses` | Expense Service | 4001 |
+    | `/api/budgets` | Budget Service | 4002 |
+    | `/api/ai` | AI Agent Service (Groq) | 4003 |
+    | `/api/currency` | Currency Service (Frankfurter API) | 4004 |
 
-    Errors from every service use the same shape: `{ "error": "..." }`, or
-    `{ "errors": ["..."] }` for validation problems.
+    Responses are passed through unchanged (status code and body). Errors from
+    every service use the same shape: `{ "error": "..." }`. Validation errors also
+    include an `errors` list with one message per problem.
+
+    If a service is not running, the gateway answers **502** with
+    `{ "error": "The API Gateway could not reach the <name> service." }`.
+
+    Each service also has its own Swagger UI for its internal API:
+    [Expense](http://localhost:4001/docs) ·
+    [Budget](http://localhost:4002/docs) ·
+    [AI Agent](http://localhost:4003/docs) ·
+    [Currency](http://localhost:4004/docs).
   license:
     name: MIT
     identifier: MIT
@@ -27,7 +41,9 @@ tags:
   - name: Budgets
     description: Budget Service (category budgets and warnings)
   - name: AI
-    description: AI Agent Service (Groq receipt reading, text parsing and insights)
+    description: AI Agent Service (tool-calling insights, receipt reading, text parsing)
+  - name: Currency
+    description: Currency Service (exchange rates from the external Frankfurter API)
 security: []
 paths:
   /api/health:
@@ -37,77 +53,94 @@ paths:
       summary: Gateway status and whether each service is up
       responses:
         '200':
-          description: Status of the gateway and every service
+          description: Every service is up
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Health'
+              schema: { $ref: '#/components/schemas/Health' }
               example:
                 status: ok
                 gateway: up
-                services: { expenses: up, budgets: up, ai: up }
+                services: { expenses: up, budgets: up, ai: up, currency: up }
+        '503':
+          description: At least one service is down
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+              example:
+                status: degraded
+                gateway: up
+                services: { expenses: up, budgets: up, ai: down, currency: up }
 
   /api/expenses:
     get:
       tags: [Expenses]
       operationId: listExpenses
-      summary: All expenses, newest first
+      summary: Expenses, newest first
+      parameters:
+        - name: category
+          in: query
+          required: false
+          description: Only expenses in this category
+          schema: { $ref: '#/components/schemas/Category' }
+        - name: limit
+          in: query
+          required: false
+          description: At most this many expenses
+          schema: { type: integer, minimum: 1, maximum: 500 }
       responses:
         '200':
           description: The expense list
           content:
             application/json:
-              schema:
-                type: object
-                required: [expenses]
-                properties:
-                  expenses:
-                    type: array
-                    items: { $ref: '#/components/schemas/Expense' }
-        '503': { $ref: '#/components/responses/ServiceDown' }
+              schema: { $ref: '#/components/schemas/ExpenseList' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
     post:
       tags: [Expenses]
       operationId: createExpense
       summary: Add an expense and get its category budget status
+      description: |
+        Two service-to-service calls can happen here: an expense paid in another
+        currency is converted to USD by the Currency Service, and after saving, the
+        Expense Service asks the Budget Service for the category's budget status.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ExpenseInput' }
-            example: { merchant: DoorDash, amount: 24, category: Delivery, date: '2026-12-03' }
+            examples:
+              usd:
+                summary: Paid in US dollars
+                value: { merchant: DoorDash, amount: 24, category: Delivery, date: '2026-12-09' }
+              euros:
+                summary: Paid in euros (saved in USD)
+                value: { merchant: Cafe Paris, amount: 8.5, category: Food, date: '2026-12-09', currency: EUR }
       responses:
         '201':
-          description: The saved expense and the updated budget status
+          description: The saved expense (amount in USD) and the updated budget status
           content:
             application/json:
-              schema:
-                type: object
-                required: [expense, budgetStatus]
-                properties:
-                  expense: { $ref: '#/components/schemas/Expense' }
-                  budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+              schema: { $ref: '#/components/schemas/ExpenseCreated' }
+              example:
+                expense: { id: 25, merchant: DoorDash, amount: 24, category: Delivery, date: '2026-12-09', currency: USD, createdAt: '2026-12-09T18:00:00.000Z' }
+                budgetStatus: { category: Delivery, budget: 150, spent: 132, remaining: 18, percentUsed: 88, warning: You have used 88% of your Delivery budget. }
         '400': { $ref: '#/components/responses/ValidationError' }
-        '503': { $ref: '#/components/responses/ServiceDown' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/ConversionUnavailable' }
 
   /api/expenses/totals:
     get:
       tags: [Expenses]
       operationId: getExpenseTotals
-      summary: Total spent per category
+      summary: Total spent per category (USD)
       responses:
         '200':
           description: Totals keyed by category
           content:
             application/json:
-              schema:
-                type: object
-                required: [totals]
-                properties:
-                  totals:
-                    type: object
-                    additionalProperties: { type: number }
-              example: { totals: { Delivery: 132, Groceries: 80.19 } }
-        '503': { $ref: '#/components/responses/ServiceDown' }
+              schema: { $ref: '#/components/schemas/Totals' }
+              example: { totals: { Delivery: 162.4, Groceries: 120.19, Rent: 850 } }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
 
   /api/expenses/{id}:
     parameters:
@@ -115,6 +148,7 @@ paths:
         in: path
         required: true
         schema: { type: integer, minimum: 1 }
+        example: 1
     get:
       tags: [Expenses]
       operationId: getExpense
@@ -124,12 +158,10 @@ paths:
           description: The expense
           content:
             application/json:
-              schema:
-                type: object
-                required: [expense]
-                properties:
-                  expense: { $ref: '#/components/schemas/Expense' }
+              schema: { $ref: '#/components/schemas/ExpenseResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
     put:
       tags: [Expenses]
       operationId: updateExpense
@@ -139,18 +171,17 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ExpenseInput' }
+            example: { merchant: DoorDash, amount: 21.5, category: Delivery, date: '2026-12-09' }
       responses:
         '200':
           description: The updated expense
           content:
             application/json:
-              schema:
-                type: object
-                required: [expense]
-                properties:
-                  expense: { $ref: '#/components/schemas/Expense' }
+              schema: { $ref: '#/components/schemas/ExpenseResult' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/ConversionUnavailable' }
     delete:
       tags: [Expenses]
       operationId: deleteExpense
@@ -158,7 +189,9 @@ paths:
       responses:
         '204':
           description: Deleted (no body)
+        '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
 
   /api/budgets:
     get:
@@ -178,7 +211,8 @@ paths:
                   budgets:
                     type: array
                     items: { $ref: '#/components/schemas/BudgetStatus' }
-        '503': { $ref: '#/components/responses/ServiceDown' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/DependencyDown' }
 
   /api/budgets/{category}:
     parameters:
@@ -195,13 +229,11 @@ paths:
           description: The budget status
           content:
             application/json:
-              schema:
-                type: object
-                required: [budgetStatus]
-                properties:
-                  budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+              schema: { $ref: '#/components/schemas/BudgetStatusResult' }
+        '400': { $ref: '#/components/responses/ValidationError' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/DependencyDown' }
     put:
       tags: [Budgets]
       operationId: setBudget
@@ -214,19 +246,78 @@ paths:
               type: object
               required: [budget]
               properties:
-                budget: { type: number, exclusiveMinimum: 0 }
+                budget: { type: number, exclusiveMinimum: 0, description: Monthly budget in USD }
             example: { budget: 200 }
       responses:
         '200':
           description: The saved budget status
           content:
             application/json:
-              schema:
-                type: object
-                required: [budgetStatus]
-                properties:
-                  budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+              schema: { $ref: '#/components/schemas/BudgetStatusResult' }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+    delete:
+      tags: [Budgets]
+      operationId: deleteBudget
+      summary: Remove a category budget
+      responses:
+        '204':
+          description: Deleted (no body)
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+
+  /api/ai/insights:
+    get:
+      tags: [AI]
+      operationId: getInsights
+      summary: AI spending insights (tool-calling agent)
+      description: |
+        The AI agent decides which tools to call. Each tool calls one of our services:
+        `get_spending_by_category` and `get_recent_expenses` (Expense Service),
+        `get_budget_status` (Budget Service) and `convert_currency` (Currency Service).
+        The final answer is validated against `InsightsResponse` before it is returned.
+        Guardrails: at most 5 Groq round trips, 60-second limit, inputs up to 300 characters.
+        With `AI_MODE=mock` no Groq call is made; the same tools run and rules build the answer.
+      parameters:
+        - name: currency
+          in: query
+          required: false
+          description: Also show the total in this currency
+          schema: { type: string, pattern: '^[A-Za-z]{3}$' }
+          example: EUR
+      responses:
+        '200':
+          description: Validated insights, the tools that were used, and the AI label
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InsightsResponse' }
+              examples:
+                insights: { $ref: '#/components/examples/InsightsExample' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/AiUnavailable' }
+    post:
+      tags: [AI]
+      operationId: askInsights
+      summary: AI spending insights for a specific question
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InsightsRequest' }
+            example: { question: Where can I cut back this month?, currency: EUR }
+      responses:
+        '200':
+          description: Validated insights, the tools that were used, and the AI label
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InsightsResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/AiUnavailable' }
 
   /api/ai/receipt:
     post:
@@ -247,13 +338,15 @@ paths:
                   description: JPEG, PNG or WebP, up to 5 MB
       responses:
         '200':
-          description: Fields the AI found (null when it could not read one)
+          description: Fields the AI found (null when it could not read one). The user reviews them before saving.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReceiptFields' }
+              example: { merchant: Safeway, amount: 41.27, date: '2026-12-08', category: Groceries }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '422': { $ref: '#/components/responses/AiError' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/AiUnavailable' }
 
   /api/ai/parse-text:
     post:
@@ -268,7 +361,7 @@ paths:
               type: object
               required: [text]
               properties:
-                text: { type: string, maxLength: 300 }
+                text: { type: string, minLength: 1, maxLength: 300 }
             example: { text: chipotle 13.50 }
       responses:
         '200':
@@ -276,36 +369,125 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReceiptFields' }
+              example: { merchant: Chipotle, amount: 13.5, date: '2026-12-10', category: Food }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '422': { $ref: '#/components/responses/AiError' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/AiUnavailable' }
 
-  /api/ai/insights:
+  /api/ai/test:
     get:
       tags: [AI]
-      operationId: getInsights
-      summary: AI spending insights using tool calls to the Expense and Budget services
-      description: |
-        The AI agent calls tools (get_spending_by_category, get_budget_status,
-        get_recent_expenses) that call our own services, then returns structured JSON.
-        With AI_MODE=mock the same tools are called and rules build the insights.
+      operationId: testGroq
+      summary: One small Groq call to check that the key and model work
       responses:
         '200':
-          description: Summary, insights and the tools that were called
+          description: Groq answered (or mock mode is on)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Insights' }
-              example:
-                mode: live
-                summary: You have spent $1,083.44 so far, mostly on rent.
-                insights:
-                  - { type: warning, category: Rent, message: You have used 94% of your Rent budget. }
-                  - { type: tip, category: Delivery, message: Cooking twice a week could save about $40. }
-                toolsUsed:
-                  - { name: get_spending_by_category, args: {} }
-                  - { name: get_budget_status, args: { category: Rent } }
-        '422': { $ref: '#/components/responses/AiError' }
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+                  mode: { type: string }
+                  model: { type: string }
+                  reply: { type: string }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/AiUnavailable' }
+
+  /api/currency/currencies:
+    get:
+      tags: [Currency]
+      operationId: listCurrencies
+      summary: Every supported currency code and its name
+      responses:
+        '200':
+          description: Currency codes and names
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [currencies, source]
+                properties:
+                  currencies:
+                    type: object
+                    additionalProperties: { type: string }
+                  source: { type: string }
+              example:
+                currencies: { EUR: Euro, MXN: Mexican Peso, USD: United States Dollar }
+                source: Frankfurter API (European Central Bank reference rates)
+        '429': { $ref: '#/components/responses/ExternalBusy' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/ExternalDown' }
+
+  /api/currency/rates:
+    get:
+      tags: [Currency]
+      operationId: getRates
+      summary: Today's rates from one currency to all others
+      parameters:
+        - name: base
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[A-Za-z]{3}$', default: USD }
+          example: USD
+      responses:
+        '200':
+          description: The rates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Rates' }
+              example:
+                base: USD
+                date: '2026-12-10'
+                rates: { EUR: 0.92123, MXN: 19.8204 }
+                source: Frankfurter API (European Central Bank reference rates)
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/ExternalBusy' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/ExternalDown' }
+
+  /api/currency/convert:
+    get:
+      tags: [Currency]
+      operationId: convertCurrency
+      summary: Convert an amount from one currency to another
+      parameters:
+        - name: amount
+          in: query
+          required: true
+          schema: { type: number, exclusiveMinimum: 0, maximum: 1000000000 }
+          example: 20
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z]{3}$' }
+          example: EUR
+        - name: to
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[A-Za-z]{3}$', default: USD }
+          example: USD
+      responses:
+        '200':
+          description: The converted amount
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversion' }
+              example:
+                amount: 20
+                from: EUR
+                to: USD
+                rate: 1.0855
+                result: 21.71
+                date: '2026-12-10'
+                source: Frankfurter API (European Central Bank reference rates)
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/ExternalBusy' }
+        '502': { $ref: '#/components/responses/ServiceUnreachable' }
+        '503': { $ref: '#/components/responses/ExternalDown' }
 
 components:
   responses:
@@ -314,34 +496,84 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+          example: { error: 'Upload a receipt image (JPEG, PNG, or WebP) in the "receipt" field.' }
     ValidationError:
-      description: One or more fields are invalid
+      description: One or more inputs are invalid
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/ValidationErrors' }
-          example: { errors: [Merchant is required., Amount must be a positive number.] }
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: Merchant is required. Amount must be a positive number.
+            errors: [Merchant is required., Amount must be a positive number.]
     NotFound:
       description: The record does not exist
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-          example: { error: Expense not found. }
-    ServiceDown:
-      description: The service behind the gateway is not running
+          example: { error: Expense 999 was not found. }
+    ServiceUnreachable:
+      description: The gateway could not reach the service that owns this route
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-          example: { error: The expense service is not running. }
-    AiError:
-      description: Groq failed, returned invalid JSON, or the key is missing
+          example: { error: The API Gateway could not reach the expense service. }
+    DependencyDown:
+      description: The Budget Service could not get spending totals from the Expense Service
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Could not get spending totals from the Expense Service. }
+    ConversionUnavailable:
+      description: The expense is in another currency and the Currency Service (or the Frankfurter API) is unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: Could not convert EUR to USD because the Currency Service is not running. Enter the amount in USD or try again later. }
+    AiUnavailable:
+      description: Groq failed, the key is missing, the step or time limit was reached, or the answer failed validation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: The assistant is temporarily unavailable. Please try again later. }
     RateLimited:
       description: Groq's rate limit was reached; try again in a minute
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+          example: { error: The AI is busy (Groq rate limit reached). Wait a minute and try again. }
+    ExternalBusy:
+      description: The Frankfurter API is rate-limiting us
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: The exchange-rate API is busy. Wait a minute and try again. }
+    ExternalDown:
+      description: The Frankfurter API could not be reached or returned an error
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: The exchange-rate API could not be reached. Try again later. }
+  examples:
+    InsightsExample:
+      value:
+        mode: live
+        summary: You have spent $1,247.10 this month. Rent and Delivery use most of your budget.
+        insights:
+          - type: warning
+            category: Delivery
+            message: You have used 108% of your Delivery budget ($162.40 of $150).
+            expenseIds: [24, 21, 17]
+          - type: tip
+            category: Food
+            message: Food is on track at 41% used. Coffee is most of it; brewing at home saves about $20.
+            expenseIds: [22]
+        toolsUsed:
+          - { tool: get_spending_by_category, args: {} }
+          - { tool: get_budget_status, args: { category: Delivery } }
+          - { tool: get_recent_expenses, args: { category: Delivery, limit: 5 } }
+          - { tool: get_budget_status, args: { category: Food } }
+        aiGenerated: true
+        generatedAt: '2026-12-10T19:02:11.000Z'
   schemas:
     Category:
       type: string
@@ -350,21 +582,58 @@ components:
       type: object
       required: [merchant, amount, category, date]
       properties:
-        merchant: { type: string, minLength: 1 }
-        amount: { type: number, exclusiveMinimum: 0 }
+        merchant: { type: string, minLength: 1, maxLength: 100 }
+        amount: { type: number, exclusiveMinimum: 0, maximum: 1000000, description: Amount in `currency` }
         category: { $ref: '#/components/schemas/Category' }
         date: { type: string, format: date }
+        currency:
+          type: string
+          pattern: '^[A-Za-z]{3}$'
+          default: USD
+          description: Currency the expense was paid in. Anything other than USD is converted to USD.
     Expense:
-      allOf:
-        - $ref: '#/components/schemas/ExpenseInput'
-        - type: object
-          required: [id]
-          properties:
-            id: { type: integer }
-            createdAt: { type: string, format: date-time }
+      type: object
+      required: [id, merchant, amount, category, date]
+      properties:
+        id: { type: integer }
+        merchant: { type: string }
+        amount: { type: number, description: Amount in USD }
+        category: { $ref: '#/components/schemas/Category' }
+        date: { type: string, format: date }
+        currency: { type: string, const: USD }
+        originalAmount: { type: number, description: Only for converted expenses }
+        originalCurrency: { type: string, description: Only for converted expenses }
+        exchangeRate: { type: number, description: Only for converted expenses }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ExpenseList:
+      type: object
+      required: [expenses]
+      properties:
+        expenses:
+          type: array
+          items: { $ref: '#/components/schemas/Expense' }
+    ExpenseResult:
+      type: object
+      required: [expense]
+      properties:
+        expense: { $ref: '#/components/schemas/Expense' }
+    ExpenseCreated:
+      type: object
+      required: [expense, budgetStatus]
+      properties:
+        expense: { $ref: '#/components/schemas/Expense' }
+        budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
+    Totals:
+      type: object
+      required: [totals]
+      properties:
+        totals:
+          type: object
+          additionalProperties: { type: number }
     BudgetStatus:
       type: object
-      required: [category, budget, spent, remaining, percentUsed]
+      required: [category, budget, spent, remaining, percentUsed, warning]
       properties:
         category: { $ref: '#/components/schemas/Category' }
         budget: { type: number }
@@ -372,6 +641,11 @@ components:
         remaining: { type: number }
         percentUsed: { type: integer }
         warning: { type: [string, 'null'] }
+    BudgetStatusResult:
+      type: object
+      required: [budgetStatus]
+      properties:
+        budgetStatus: { $ref: '#/components/schemas/BudgetStatus' }
     ReceiptFields:
       type: object
       required: [merchant, amount, date, category]
@@ -383,33 +657,80 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Category'
             - type: 'null'
-    Insights:
+    InsightsRequest:
       type: object
-      required: [mode, summary, insights, toolsUsed]
+      additionalProperties: false
+      properties:
+        question:
+          type: string
+          maxLength: 300
+          description: Optional question for the assistant
+        currency:
+          type: string
+          pattern: '^[A-Za-z]{3}$'
+          description: Optional currency for the total, for example EUR
+    Insight:
+      type: object
+      required: [type, category, message, expenseIds]
+      additionalProperties: false
+      properties:
+        type: { type: string, enum: [warning, tip] }
+        category:
+          oneOf:
+            - $ref: '#/components/schemas/Category'
+            - type: 'null'
+        message: { type: string, minLength: 1, maxLength: 300 }
+        expenseIds:
+          type: array
+          description: Ids of real expenses (returned by get_recent_expenses) that this insight is about
+          maxItems: 10
+          items: { type: integer, minimum: 1 }
+    ToolCall:
+      type: object
+      required: [tool, args]
+      properties:
+        tool:
+          type: string
+          enum: [get_spending_by_category, get_budget_status, get_recent_expenses, convert_currency]
+        args: { type: object }
+    InsightsResponse:
+      type: object
+      required: [mode, summary, insights, toolsUsed, aiGenerated, generatedAt]
+      additionalProperties: false
       properties:
         mode: { type: string, enum: [live, mock] }
-        summary: { type: string }
+        summary: { type: string, minLength: 1, maxLength: 500 }
         insights:
           type: array
+          minItems: 1
           maxItems: 5
-          items:
-            type: object
-            required: [type, category, message]
-            properties:
-              type: { type: string, enum: [warning, tip] }
-              category:
-                oneOf:
-                  - $ref: '#/components/schemas/Category'
-                  - type: 'null'
-              message: { type: string }
+          items: { $ref: '#/components/schemas/Insight' }
         toolsUsed:
           type: array
-          items:
-            type: object
-            required: [name, args]
-            properties:
-              name: { type: string }
-              args: { type: object }
+          items: { $ref: '#/components/schemas/ToolCall' }
+        aiGenerated: { type: boolean, const: true }
+        generatedAt: { type: string, format: date-time }
+    Rates:
+      type: object
+      required: [base, date, rates, source]
+      properties:
+        base: { type: string }
+        date: { type: string, format: date }
+        rates:
+          type: object
+          additionalProperties: { type: number }
+        source: { type: string }
+    Conversion:
+      type: object
+      required: [amount, from, to, rate, result, date, source]
+      properties:
+        amount: { type: number }
+        from: { type: string }
+        to: { type: string }
+        rate: { type: number }
+        result: { type: number, description: Rounded to 2 decimals }
+        date: { type: string, format: date, description: Date of the exchange rate }
+        source: { type: string }
     Health:
       type: object
       required: [status, gateway, services]
@@ -424,10 +745,6 @@ components:
       required: [error]
       properties:
         error: { type: string }
-    ValidationErrors:
-      type: object
-      required: [errors]
-      properties:
         errors:
           type: array
           items: { type: string }

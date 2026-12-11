@@ -79,6 +79,20 @@ export async function setBudget(category, budget) {
   return { ok, data }
 }
 
+// Thrown when the AI is busy or could not finish (429 or 422 from the AI Agent Service)
+export class AiBusyError extends Error {}
+
+// GET /api/ai/insights
+// -> { mode, summary, insights: [{ type, category, message }], toolsUsed: [{ name, args }] }
+export async function getInsights() {
+  const { ok, status, data } = await request('/ai/insights')
+  if (status === 429) {
+    throw new AiBusyError('The AI is getting too many requests right now. Wait a minute and try again.')
+  }
+  if (!ok) throw new AiBusyError(data.error || 'The AI could not finish this time. Please try again.')
+  return data
+}
+
 // POST /api/ai/receipt (multipart, field "receipt")
 // -> { merchant, amount, date, category } with null for anything the AI couldn't read
 export async function scanReceipt(file) {

@@ -505,3 +505,111 @@ td select {
 .row-errors td {
   padding-top: 0;
 }
+/* AI Insights page */
+.insight-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.insight-list {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.insight {
+  padding: 10px 12px;
+  border-left: 4px solid var(--green);
+  border-radius: 6px;
+  background: var(--green-light);
+}
+
+.insight-warning {
+  border-left-color: #c0611a;
+  background: #fdf3ea;
+}
+
+.insight-type {
+  margin-right: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.insight-category {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: white;
+  color: var(--green-dark);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.insight p {
+  margin-top: 6px;
+}
+
+.tool-trace summary {
+  cursor: pointer;
+}
+
+.tool-trace summary h2 {
+  display: inline;
+}
+
+.tool-trace ol {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.tool-trace code {
+  font-size: 13px;
+}
+
+.small {
+  font-size: 13px;
+}
+
+/* Success message after add, edit or delete */
+.success-note {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #e4f1e8;
+  color: var(--green-dark);
+  font-size: 14px;
+}
+
+/* Footer */
+.app-footer {
+  padding: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Keyboard users can see where they are */
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--green-dark);
+  outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+  .insight-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .main-nav {
+    flex-wrap: wrap;
+  }
+
+  /* Wide tables scroll sideways on phones instead of breaking the page */
+  .card:has(table) {
+    overflow-x: auto;
+  }
+}

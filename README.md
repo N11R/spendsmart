@@ -4,7 +4,7 @@
 
 **Members:** Mariam Hussein (frontend) · Nasra Hussein (backend and AI)
 
-**Demo video:** [`docs/thepennypinchers_demo.mp4`](docs/thepennypinchers_demo.mp4) · **Slides:** [`docs/thepennypinchers_slides.pdf`](docs/thepennypinchers_slides.pdf) · **Repository:** https://github.com/N11R/spendsmart
+**Demo video:** [`docs/thepennypinchers_demo.mp4`](docs/thepennypinchers_demo.mp4) (in the submission ZIP; too large for GitHub) · **Slides:** [`docs/thepennypinchers_slides.pdf`](docs/thepennypinchers_slides.pdf) · **Repository:** https://github.com/N11R/spendsmart
 
 ---
 
@@ -20,7 +20,7 @@ College students on tight budgets often don't know where their money goes. Budge
 | Category budgets with an 80% warning | Implemented | One monthly budget per category. Warning at 80% and when over budget |
 | AI receipt scanning | Implemented | Groq vision model reads the photo; the student reviews the fields before saving |
 | Spending dashboard | Implemented | Totals, budget bars per category and recent expenses |
-| AI spending insights (tips and warnings) | Implemented (backend) · Partially implemented (UI) | `/api/ai/insights` is a tool-calling agent. The React Insights page is being connected (see Team) |
+| AI spending insights (tips and warnings) | Implemented | `/api/ai/insights` is a tool-calling agent. The React Insights page shows warnings and tips as cards labeled AI-generated, the linked expenses, and a "How this answer was produced" list of the tools used |
 | Expenses in other currencies | Implemented (backend) | New in Phase III: our external API. Expenses paid in EUR, CAD, MXN, etc. are converted to USD |
 | Quick-text entry ("chipotle 13.50") | Implemented (backend) | `/api/ai/parse-text` |
 | User accounts and login | Deferred | Optional in Phase III. The app runs for one demo student (see Setup) |
@@ -290,7 +290,7 @@ Everything is listed in [`.env.example`](.env.example):
 3. **Receipt:** Expenses → scan a receipt. Check the fields, then save.
 4. **Budgets:** set the Food budget to 250 and watch the bar change.
 5. **Currency:** in Swagger (http://localhost:4000/docs) run `POST /api/expenses` with the "euros" example. The saved expense shows the USD amount, the original amount and the rate.
-6. **AI insights:** open http://localhost:4000/api/ai/insights (or the Insights page) and look at `insights` and `toolsUsed`.
+6. **AI insights:** open the **Insights** page and click **Get my insights**. Open "How this answer was produced" to see the tools the AI called (raw JSON: http://localhost:4000/api/ai/insights).
 7. **Resilience:** while `npm start` is running, stop one service from a second terminal, for example the AI Agent Service: `kill $(lsof -ti :4003)` (macOS/Linux). Open http://localhost:4000/api/health: it returns 503 with `ai: down`, `/api/ai/insights` returns 502, and the other pages keep working. Restart with `npm start --prefix services/ai-service`.
 
 **Troubleshooting:** a page says a service is "not connected" → check the `npm start` terminal for that service's error (usually `MONGODB_URI`). "Address already in use" → an old server is still running; close it and run `npm start` again. Groq errors → `npm run test-groq` (401 = wrong key, 429 = rate limit), or set `AI_MODE=mock`.
@@ -364,13 +364,13 @@ Team Leader rotated each sprint (Sprint 1: Nasra, Sprint 2: Mariam). We met at l
 
 | | |
 |---|---|
-| **Team status** | 🟢 On track. All backend requirements are done and tested; the final frontend connection (Insights page and currency option) is the last step |
+| **Team status** | 🟢 On track. All services, the React frontend and the AI feature are done and tested |
 | **Sprint goal** | Add the external API, harden the services (internal key, errors, health, AI guardrails), finish OpenAPI and tests, and record the demo |
-| **Service status** | Gateway, Expense, Budget, AI Agent and Currency services: working and documented. React frontend: working; Insights page being connected |
+| **Service status** | Gateway, Expense, Budget, AI Agent and Currency services: working and documented. React frontend: working, including the AI Insights page |
 | **Completed** | Currency Service with the Frankfurter API and EUR→USD expenses; x-api-key on every service (401 without it); 502 from the gateway and 503 health; AI guardrails, `toolsUsed`/`aiGenerated`, grounding check and schema validation; model fallback; OpenAPI + Swagger UI for every service; `npm run lint:api` for all specs; 19 automated tests; 24-expense seed; README with diagrams; slides |
 | **Added / changed** | Added the Currency Service and the `convert_currency` tool (grader feedback). Added `POST /api/ai/insights` with an optional question. Changed AI errors from 422 to the required 429/503 |
 | **Carried over / deferred** | Login and per-user data, notifications, cheaper-option suggestions |
-| **Who did what** | Nasra: all backend work above. Mariam: frontend pages, Insights page and currency option, demo flow |
+| **Who did what** | Nasra: all backend work above. Mariam: frontend pages, AI Insights page with the tool trace and linked expenses, success messages, mobile layout, demo flow |
 | **Risks** | Groq preview model or rate limits during the demo → mock mode and a fallback model. Atlas network access for graders → a local MongoDB works too |
 
 **Retrospective**

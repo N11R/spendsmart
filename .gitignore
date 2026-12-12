@@ -148,3 +148,7 @@ vite.config.ts.timestamp-*
 # Turbo Repo
 .turbo
 .DS_Store
+
+# Demo video is too big for GitHub (100 MB limit); it goes in the submission ZIP
+docs/*.mp4
+*.zip

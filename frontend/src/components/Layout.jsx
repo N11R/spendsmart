@@ -26,6 +26,10 @@ function Layout() {
       <main className="content">
         <Outlet />
       </main>
+
+      <footer className="app-footer">
+        SpendSmart by The Penny Pinchers (Team 11) · TCSS 460, Autumn 2026
+      </footer>
     </div>
   )
 }

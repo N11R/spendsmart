@@ -8,6 +8,7 @@ const TOOL_INFO = {
   get_spending_by_category: { label: 'Checked spending by category', service: 'Expense Service' },
   get_budget_status: { label: 'Checked a budget', service: 'Budget Service' },
   get_recent_expenses: { label: 'Looked at recent expenses', service: 'Expense Service' },
+  convert_currency: { label: 'Converted currency', service: 'Currency Service (Frankfurter API)' },
 }
 
 function describeArgs(args = {}) {
@@ -114,13 +115,14 @@ function InsightsPage() {
               ) : (
                 <ol>
                   {result.toolsUsed.map((tool, index) => {
-                    const info = TOOL_INFO[tool.name] || { label: tool.name, service: 'a SpendSmart service' }
+                    const toolName = tool.name || tool.tool
+                    const info = TOOL_INFO[toolName] || { label: toolName, service: 'a SpendSmart service' }
                     return (
                       <li key={index}>
                         <strong>{info.label}</strong> <span className="muted">({info.service})</span>
                         <br />
                         <code>
-                          {tool.name}({describeArgs(tool.args)})
+                          {toolName}({describeArgs(tool.args)})
                         </code>
                       </li>
                     )
@@ -158,6 +160,14 @@ function InsightList({ title, items, empty }) {
                 </Link>
               )}
               <p>{item.message}</p>
+              {item.expenseIds?.length > 0 && (
+                <p className="muted small">
+                  Based on{' '}
+                  <Link to="/expenses">
+                    {item.expenseIds.length === 1 ? 'expense' : 'expenses'} #{item.expenseIds.join(', #')}
+                  </Link>
+                </p>
+              )}
             </li>
           ))}
         </ul>

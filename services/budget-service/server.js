@@ -136,7 +136,12 @@ app.use((err, req, res, next) => {
 db.connect()
   .then(async () => {
     await db.budgets().createIndex({ category: 1 }, { unique: true });
-    app.listen(PORT, () => {
+    app.listen(PORT, (err) => {
+    // Express 5 passes listen errors here, e.g. the port is already used by an old server
+    if (err) {
+      console.error(`Budget Service could not start on port ${PORT}: ${err.code === 'EADDRINUSE' ? 'the port is already in use (an old server is still running)' : err.message}`);
+      process.exit(1);
+    }
       console.log(`Budget Service running on http://localhost:${PORT} (database: ${db.DB_NAME})`);
     });
   })

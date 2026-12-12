@@ -106,7 +106,12 @@ app.use((req, res) => {
   res.status(404).json({ error: 'Route not found.' });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, (err) => {
+    // Express 5 passes listen errors here, e.g. the port is already used by an old server
+    if (err) {
+      console.error(`API Gateway could not start on port ${PORT}: ${err.code === 'EADDRINUSE' ? 'the port is already in use (an old server is still running)' : err.message}`);
+      process.exit(1);
+    }
   console.log(`API Gateway running on http://localhost:${PORT} (docs: http://localhost:${PORT}/docs)`);
   if (usingDevKey()) console.log('Note: SERVICE_API_KEY is not set in .env, so the built-in local development key is used.');
 });

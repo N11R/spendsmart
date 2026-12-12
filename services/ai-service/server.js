@@ -148,7 +148,12 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Something went wrong in the AI Agent Service.' });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, (err) => {
+    // Express 5 passes listen errors here, e.g. the port is already used by an old server
+    if (err) {
+      console.error(`AI Agent Service could not start on port ${PORT}: ${err.code === 'EADDRINUSE' ? 'the port is already in use (an old server is still running)' : err.message}`);
+      process.exit(1);
+    }
   const keyNote = groq.isMock()
     ? 'AI_MODE=mock, Groq is not called'
     : groq.hasKey() ? 'Groq key loaded' : 'WARNING: GROQ_API_KEY is not set';

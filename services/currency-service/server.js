@@ -96,6 +96,11 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Something went wrong in the Currency Service.' });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, (err) => {
+    // Express 5 passes listen errors here, e.g. the port is already used by an old server
+    if (err) {
+      console.error(`Currency Service could not start on port ${PORT}: ${err.code === 'EADDRINUSE' ? 'the port is already in use (an old server is still running)' : err.message}`);
+      process.exit(1);
+    }
   console.log(`Currency Service running on http://localhost:${PORT} (external API: ${frankfurter.BASE_URL})`);
 });

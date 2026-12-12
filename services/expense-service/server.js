@@ -212,7 +212,12 @@ app.use((err, req, res, next) => {
 
 db.connect()
   .then(() => {
-    app.listen(PORT, () => {
+    app.listen(PORT, (err) => {
+    // Express 5 passes listen errors here, e.g. the port is already used by an old server
+    if (err) {
+      console.error(`Expense Service could not start on port ${PORT}: ${err.code === 'EADDRINUSE' ? 'the port is already in use (an old server is still running)' : err.message}`);
+      process.exit(1);
+    }
       console.log(`Expense Service running on http://localhost:${PORT} (database: ${db.DB_NAME})`);
     });
   })

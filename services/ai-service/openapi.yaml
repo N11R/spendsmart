@@ -282,6 +282,9 @@ components:
         tool:
           type: string
           enum: [get_spending_by_category, get_budget_status, get_recent_expenses, convert_currency]
+        name:
+          type: string
+          description: Same as `tool` (used by the React Insights page)
         args: { type: object }
     InsightsResponse:
       type: object

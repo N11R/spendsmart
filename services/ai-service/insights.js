@@ -50,7 +50,8 @@ function createTrace() {
     seenExpenseIds,
     async run(name, args) {
       const result = await runTool(name, args);
-      toolsUsed.push({ tool: name, args });
+      // `name` repeats `tool` because the Insights page reads tool.name
+      toolsUsed.push({ tool: name, name, args });
       if (name === 'get_recent_expenses' && Array.isArray(result)) {
         for (const e of result) seenExpenseIds.add(e.id);
       }
